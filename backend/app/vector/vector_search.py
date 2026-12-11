@@ -1,113 +1,108 @@
 import os
 from typing import Any
-from dotenv import load_dotenv
-load_dotenv()
+
 from app.vector.chroma_client import chroma_client
 from app.vector.embeddings import embedding_service
-
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-if not GEMINI_API_KEY:
-    raise RuntimeError("GEMINI_API_KEY is missing. please check your .env file.")
-
 
 
 class VectorSearchService:
     """
     M-CPA semantic search service.
 
-    This is a fallback retrieval layer used when
-    deterministic Firestore search returns NOT_FOUND.
+    Fallback retrieval layer for verified,
+    active healthcare knowledge.
     """
 
-    def __init__(self):
+    def init(self):
         self.collection = chroma_client.get_collection()
-        
-        self.top_k = int(
-            os.getenv("VECTOR_TOP_K", "3")
-        )
 
+        self.top_k = int(os.getenv("VECTOR_TOP_K", "3"))
         self.distance_threshold = float(
             os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.35")
         )
+
+        if self.top_k < 1:
+            raise ValueError("VECTOR_TOP_K must be at least 1.")
+
+        if not 0 < self.distance_threshold <= 2:
+            raise ValueError(
+                "VECTOR_DISTANCE_THRESHOLD must be between 0 and 2."
+            )
+
+        print("M-CPA Vector Search ready.")
 
     def add_document(
         self,
         document_id: str,
         content: str,
-        metadata: dict[str, Any] | None = None
+        metadata: dict[str, Any] | None = None,
     ) -> dict:
         """
-        Add or update a verified knowledge document
-        in the M-CPA vector database.
+        Store only verified and active knowledge.
         """
 
         if not document_id:
-            raise ValueError(
-                "document_id is required."
-            )
+            raise ValueError("document_id is required.")
 
         if not content or not content.strip():
-            raise ValueError(
-                "content cannot be empty."
-            )
+            raise ValueError("content cannot be empty.")
 
         metadata = metadata or {}
 
-        # Healthcare safety:
-        # Only verified knowledge should enter
-        # the semantic fallback database.
         if metadata.get("verified") is not True:
             raise ValueError(
-                "Only verified knowledge can be added "
-                "to the M-CPA vector database."
+                "Only verified knowledge can be added."
             )
 
-        title = metadata.get("title")
-
-        embedding = (
-            embedding_service.embed_document(
-                text=content,
-                title=title
+        if metadata.get("active") is not True:
+            raise ValueError(
+                "Only active knowledge can be added."
             )
+
+        embedding = embedding_service.embed_document(
+            text=content,
+            title=metadata.get("title"),
         )
 
         self.collection.upsert(
             ids=[document_id],
             documents=[content.strip()],
             embeddings=[embedding],
-            metadatas=[metadata]
+            metadatas=[metadata],
         )
 
         return {
             "status": "success",
             "document_id": document_id,
-            "message": (
-                "Verified knowledge stored successfully "
-                "in ChromaDB."
-            )
+            "message": "Verified active knowledge stored successfully.",
         }
 
     def search(
         self,
         query: str,
-        top_k: int | None = None
+        top_k: int | None = None,
     ) -> dict:
         """
-        Perform semantic similarity search.
-
-        Returns:
-        - found
-        - not_found
+        Search for semantically similar verified,
+        active knowledge documents.
         """
 
         if not query or not query.strip():
             return {
                 "status": "not_found",
                 "results": [],
-                "reason": "Empty query."
+                "reason": "Empty query.",
             }
 
-        search_limit = top_k if top_k else 3
+        if not hasattr(self, "collection"):
+            raise RuntimeError(
+                "Vector Search is not initialized."
+            )
+
+        search_limit = top_k if top_k is not None else self.top_k
+
+        if search_limit < 1:
+            raise ValueError("top_k must be at least 1.")
 
         total_documents = self.collection.count()
 
@@ -115,50 +110,28 @@ class VectorSearchService:
             return {
                 "status": "not_found",
                 "results": [],
-                "reason": (
-                    "Vector knowledge base is empty."
-                )
+                "reason": "Vector knowledge base is empty.",
             }
 
-        query_embedding = (
-            embedding_service.embed_query(query)
-        )
+        query_embedding = embedding_service.embed_query(query)
 
         results = self.collection.query(
             query_embeddings=[query_embedding],
-            n_results=min(
-                search_limit,
-                total_documents
-            ),
-            include=[
-                "documents",
-                "metadatas",
-                "distances"
-            ]
+            n_results=min(search_limit, total_documents),
+            include=["documents", "metadatas", "distances"],
         )
 
-        documents = (
-            results.get("documents", [[]])[0]
-        )
-
-        metadatas = (
-            results.get("metadatas", [[]])[0]
-        )
-
-        distances = (
-            results.get("distances", [[]])[0]
-        )
-
-        ids = (
-            results.get("ids", [[]])[0]
-        )
+        documents = results.get("documents", [[]])[0]
+        metadatas = results.get("metadatas", [[]])[0]
+        distances = results.get("distances", [[]])[0]
+        ids = results.get("ids", [[]])[0]
 
         formatted_results = []
 
         for index, document in enumerate(documents):
             metadata = (
                 metadatas[index]
-                if index < len(metadatas)
+                if index < len(metadatas) and metadatas[index]
                 else {}
             )
 
@@ -173,16 +146,15 @@ class VectorSearchService:
                 if index < len(ids)
                 else None
             )
-            
-            # Final safety verification:
-            # Ignore anything that is not explicitly verified.
             if metadata.get("verified") is not True:
+                continue
+
+            if metadata.get("active") is not True:
                 continue
 
             if distance is None:
                 continue
 
-            # Lower cosine distance = better semantic match.
             if distance > self.distance_threshold:
                 continue
 
@@ -191,10 +163,7 @@ class VectorSearchService:
                     "id": document_id,
                     "content": document,
                     "metadata": metadata,
-                    "distance": round(
-                        float(distance),
-                        4
-                    )
+                    "distance": round(float(distance), 4),
                 }
             )
 
@@ -203,16 +172,16 @@ class VectorSearchService:
                 "status": "not_found",
                 "results": [],
                 "reason": (
-                    "No verified semantic match met "
-                    "the similarity threshold."
-                )
+                    "No verified active semantic match "
+                    "met the similarity threshold."
+                ),
             }
 
         return {
             "status": "found",
             "results": formatted_results,
-            "count": len(formatted_results)
+            "count": len(formatted_results),
         }
 
+
 vector_search_service = VectorSearchService()
-            

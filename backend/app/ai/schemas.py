@@ -32,6 +32,7 @@ class CPAResponse(BaseModel):
 
     source: Literal[
         "firestore",
+        "vector",
         "safety_guard",
         "system",
     ]

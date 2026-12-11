@@ -1,11 +1,43 @@
+import os
+from contextlib import asynccontextmanager
+
 from dotenv import load_dotenv
 
 load_dotenv()
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.schemas import QuestionRequest, CPAResponse
 from app.ai.service import process_question
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Initialize optional vector services during application startup.
+    Firestore remains independent of vector initialization.
+    """
+
+    app.state.vector_search_ready = False
+
+    try:
+        from app.vector.init import initialize_vector_services
+
+        initialize_vector_services()
+        app.state.vector_search_ready = True
+
+    except Exception as error:
+        print(
+            "M-CPA VECTOR INITIALIZATION FAILED:",
+            type(error).__name__,
+            str(error)[:300],
+        )
+        print(
+            "Firestore service remains available."
+        )
+
+    yield
 
 
 app = FastAPI(
@@ -15,16 +47,17 @@ app = FastAPI(
         "and verified healthcare information assistance."
     ),
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 
-# ---------------------------------------------------------
-# CORS CONFIGURATION
-# ---------------------------------------------------------
-
 allowed_origins = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000",
+    ).split(",")
+    if origin.strip()
 ]
 
 
@@ -37,10 +70,6 @@ app.add_middleware(
 )
 
 
-# ---------------------------------------------------------
-# API STATUS
-# ---------------------------------------------------------
-
 @app.get("/")
 async def root():
     return {
@@ -48,22 +77,19 @@ async def root():
     }
 
 
-# ---------------------------------------------------------
-# HEALTH CHECK
-# ---------------------------------------------------------
-
 @app.get("/health")
 async def health_check():
     return {
         "status": "healthy",
         "service": "M-CPA API",
         "version": "0.1.0",
+        "vector_search": (
+            "ready"
+            if app.state.vector_search_ready
+            else "unavailable"
+        ),
     }
 
-
-# ---------------------------------------------------------
-# MAIN M-CPA QUERY ENDPOINT
-# ---------------------------------------------------------
 
 @app.post(
     "/api/v1/ai/query",
@@ -72,12 +98,7 @@ async def health_check():
 async def query_ai(request: QuestionRequest) -> CPAResponse:
     """
     Main M-CPA query endpoint.
-
-    Flow:
-    1. Input validation
-    2. Intent-aware safety evaluation
-    3. Deterministic Firestore search
-    4. Structured response
+    Current question processing remains on Phase 1 Firestore.
     """
 
     return await process_question(request)

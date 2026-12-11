@@ -1,0 +1,49 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!**/.env.example
+
+# Python virtual environments
+.venv/
+venv/
+
+# Python generated files
+__pycache__/
+pycache/
+*.py[cod]
+*$py.class
+
+# ChromaDB and local persistent data
+backend/data/
+backend/chroma_db/
+backend/chroma/
+backend/.chroma/
+chroma_db/
+
+# Local AI configuration
+.gemini/
+
+# Next.js and frontend generated files
+node_modules/
+.next/
+out/
+.vercel/
+coverage/
+build/
+dist/
+
+# Firebase local configuration
+.firebase/
+
+# Credentials and private certificates
+*service-account*.json
+*firebase-adminsdk*.json
+*serviceAccount*.json
+*.pem
+*.key
+
+# Logs and temporary files
+*.log
+.DS_Store
+Thumbs.db
