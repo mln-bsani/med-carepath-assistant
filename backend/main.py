@@ -70,6 +70,13 @@ app.add_middleware(
 )
 
 
+# Phase 3A: protected case routes (verified email required per route).
+# Public routes such as /api/v1/ai/query are unchanged and stay public.
+from app.cases.routes import router as cases_router  # noqa: E402
+
+app.include_router(cases_router)
+
+
 @app.get("/")
 async def root():
     return {

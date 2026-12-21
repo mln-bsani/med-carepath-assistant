@@ -1,0 +1,238 @@
+"""Firestore case repository adapter for M-CPA Phase 3A.
+
+Reuses the project's existing Firestore client via
+app.core.firebase.get_firestore_client(). It never sets up Firebase itself,
+and that import happens lazily so importing this module has no side effects.
+
+Rules enforced here:
+  * The caller passes an authenticated UID verified by a LATER layer. A UID
+    supplied by an untrusted client must never be passed in.
+  * Only the owner can create, read or list their cases (security.py rules).
+  * Public methods return ONLY the allow-listed owner view, never the
+    full CaseRecord.
+  * Missing, foreign and malformed-ID cases are indistinguishable
+    (CaseNotFoundError).
+  * Storage failures surface as fixed-message errors. Logs contain only the
+    operation name and exception class, never UIDs, case text or Firestore
+    messages.
+  * Reviewer access is NOT implemented. A reviewer UID is a non-owner.
+
+Nothing here implies that any human review, referral or notification exists.
+"""
+
+import hmac
+import logging
+import re
+from enum import Enum
+from typing import Any, Callable, Optional
+
+from pydantic import ValidationError
+
+from app.cases.schemas import CASE_ID_PATTERN, CaseRecord
+from app.cases.security import (
+    CaseNotFoundError,
+    _is_valid_uid,  # reused so UID rules are defined in exactly one place
+    is_owner,
+    owner_view,
+)
+from app.cases.status import CaseStatus
+
+logger = logging.getLogger(__name__)
+
+COLLECTION_NAME = "cases"
+DEFAULT_LIST_LIMIT = 20
+MAX_LIST_LIMIT = 50
+
+_CASE_ID_RE = re.compile(CASE_ID_PATTERN)
+
+
+class CaseRepositoryError(Exception):
+    """Storage failure. The message is fixed and never contains private data."""
+
+    default_message = "Case storage is unavailable."
+
+    def __init__(self) -> None:
+        super().__init__(self.default_message)
+
+
+class CaseRecordInvalidError(CaseRepositoryError):
+    default_message = "Stored case record is invalid."
+
+
+class CaseAlreadyExistsError(CaseRepositoryError):
+    default_message = "Case already exists."
+
+
+class OwnerMismatchError(CaseRepositoryError):
+    default_message = "Case owner does not match the authenticated user."
+
+
+def _plain(value: Any) -> Any:
+    """Convert enums to plain values so Firestore stores simple types."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, dict):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def record_to_document(record: CaseRecord) -> dict[str, Any]:
+    """Serialise a record for Firestore. Datetimes stay timezone-aware."""
+    return _plain(record.model_dump(mode="python"))
+
+
+def document_to_record(doc_id: str, data: Any) -> CaseRecord:
+    """Validate stored data as a CaseRecord, or raise CaseRecordInvalidError."""
+    if not isinstance(data, dict):
+        raise CaseRecordInvalidError()
+    try:
+        record = CaseRecord.model_validate(data)
+    except ValidationError:
+        raise CaseRecordInvalidError() from None
+    if record.case_id != doc_id:
+        raise CaseRecordInvalidError()
+    return record
+
+
+def _raw_owner_matches(data: Any, uid: str) -> bool:
+    """Owner check on raw (possibly corrupt) data, used only to decide whether
+    a corrupt document may be reported as invalid or must look 'not found'."""
+    raw = data.get("owner_uid") if isinstance(data, dict) else None
+    if not _is_valid_uid(raw):
+        return False
+    try:
+        return hmac.compare_digest(raw.encode("utf-8"), uid.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
+
+
+class FirestoreCaseRepository:
+    """Owner-scoped case storage on top of the existing Firestore client."""
+
+    def __init__(self, client_factory: Optional[Callable[[], Any]] = None) -> None:
+        self._client_factory = client_factory
+
+    # -- internals ---------------------------------------------------------
+
+    def _client(self) -> Any:
+        if self._client_factory is not None:
+            return self._client_factory()
+        # Lazy import: reuse the existing integration, never create a second one.
+        from app.core.firebase import get_firestore_client
+
+        return get_firestore_client()
+
+    def _collection(self) -> Any:
+        return self._client().collection(COLLECTION_NAME)
+
+    @staticmethod
+    def _storage_error(operation: str, exc: Exception) -> CaseRepositoryError:
+        # Class name only: Firestore messages can contain paths or data.
+        logger.warning(
+            "Case repository %s failed (%s).", operation, type(exc).__name__
+        )
+        return CaseRepositoryError()
+
+    # -- public API --------------------------------------------------------
+
+    def create_case(self, record: CaseRecord, authenticated_uid: str) -> dict[str, Any]:
+        """Store a new case and return the owner's allow-listed view.
+
+        `record` must be built by the server. Its owner_uid must equal the
+        authenticated UID. Existing documents are never overwritten.
+        """
+        if not isinstance(record, CaseRecord):
+            raise TypeError("record must be a CaseRecord.")
+        if not is_owner(record, authenticated_uid):
+            raise OwnerMismatchError()
+        if record.status is not CaseStatus.SUBMITTED:
+            raise ValueError("New cases must start as submitted.")
+
+        document = record_to_document(record)
+        try:
+            self._collection().document(record.case_id).create(document)
+        except Exception as exc:  # noqa: BLE001 - mapped to safe errors below
+            # Matches google.api_core.exceptions.AlreadyExists by class name,
+            # so this module needs no Google imports.
+            if type(exc).__name__ == "AlreadyExists":
+                logger.warning("Case repository create refused: already exists.")
+                raise CaseAlreadyExistsError() from None
+            raise self._storage_error("create", exc) from None
+        return owner_view(record, authenticated_uid)
+
+    def get_case_for_owner(self, case_id: str, authenticated_uid: str) -> dict[str, Any]:
+        """Return the owner's allow-listed view of one case.
+
+        Raises CaseNotFoundError for missing, foreign or malformed-ID cases.
+        """
+        if not isinstance(case_id, str) or _CASE_ID_RE.fullmatch(case_id) is None:
+            raise CaseNotFoundError()
+        if not _is_valid_uid(authenticated_uid):
+            raise CaseNotFoundError()
+
+        try:
+            snapshot = self._collection().document(case_id).get()
+            exists = bool(snapshot.exists)
+            data = snapshot.to_dict() if exists else None
+        except Exception as exc:  # noqa: BLE001
+            raise self._storage_error("get", exc) from None
+
+        if not exists:
+            raise CaseNotFoundError()
+
+        try:
+            record = document_to_record(case_id, data)
+        except CaseRecordInvalidError:
+            if not _raw_owner_matches(data, authenticated_uid):
+                raise CaseNotFoundError() from None
+            raise
+        return owner_view(record, authenticated_uid)
+
+    def list_cases_for_owner(
+        self, authenticated_uid: str, limit: int = DEFAULT_LIST_LIMIT
+    ) -> list[dict[str, Any]]:
+        """Return allow-listed views of the owner's cases, newest first.
+
+        Unusable (corrupt or foreign) documents are skipped and counted in
+        the log. Ordering is done in Python to avoid needing a Firestore index.
+        """
+        if not _is_valid_uid(authenticated_uid):
+            raise CaseNotFoundError()
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= MAX_LIST_LIMIT
+        ):
+            raise ValueError(f"limit must be an integer from 1 to {MAX_LIST_LIMIT}.")
+
+        try:
+            query = (
+                self._collection()
+                .where("owner_uid", "==", authenticated_uid)
+                .limit(limit)
+            )
+            rows = [(snap.id, snap.to_dict()) for snap in query.stream()]
+        except Exception as exc:  # noqa: BLE001
+            raise self._storage_error("list", exc) from None
+
+        records: list[CaseRecord] = []
+        skipped = 0
+        for doc_id, data in rows:
+            try:
+                record = document_to_record(doc_id, data)
+            except CaseRecordInvalidError:
+                skipped += 1
+                continue
+            if not is_owner(record, authenticated_uid):
+                skipped += 1
+                continue
+            records.append(record)
+        if skipped:
+            logger.warning(
+                "Case repository list skipped %d unusable record(s).", skipped
+            )
+
+        records.sort(key=lambda r: (r.created_at, r.case_id), reverse=True)
+        return [owner_view(r, authenticated_uid) for r in records]
