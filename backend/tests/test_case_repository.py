@@ -53,6 +53,8 @@ def make_record(**overrides):
         "trigger": EscalationTrigger.USER_REQUESTED,
         "question_text": QUESTION,
         "consent": {"given": True, "version": CONSENT_VERSION, "recorded_at": T0},
+        "retention": {"policy_approved": True, "policy_version": "test-retention-v1",
+                      "expires_at": T0 + timedelta(days=30)},
         "created_at": T0,
         "updated_at": T0,
     }
@@ -146,7 +148,10 @@ class FakeClient:
 
 
 def make_repo(client):
-    return FirestoreCaseRepository(client_factory=lambda: client)
+    return FirestoreCaseRepository.for_tests(
+        client_factory=lambda: client,
+        clock=lambda: T0,
+    )
 
 
 def contains_enum(value):
@@ -356,7 +361,7 @@ class GetTests(SafeErrorMixin, unittest.TestCase):
         def broken_factory():
             raise RuntimeError(SECRET)
 
-        repo = FirestoreCaseRepository(client_factory=broken_factory)
+        repo = FirestoreCaseRepository.for_tests(client_factory=broken_factory)
         with self.assertLogs("app.cases.repository", level="WARNING"):
             with self.assertRaises(CaseRepositoryError) as ctx:
                 repo.get_case_for_owner(CASE_ID, OWNER)
@@ -539,9 +544,15 @@ class WiringAndBoundaryTests(unittest.TestCase):
     def test_default_client_comes_from_existing_firebase_module(self):
         client = FakeClient()
         fake_module = types.ModuleType("app.core.firebase")
+        client.project = "dev-project-test"  # the default path is project-guarded
+        guard_env = {
+            "MCPA_CASE_ENVIRONMENT": "development",
+            "MCPA_CASE_ALLOWED_FIREBASE_PROJECT_ID": "dev-project-test",
+        }
         fake_module.get_firestore_client = mock.Mock(return_value=client)
-        with mock.patch.dict(sys.modules, {"app.core.firebase": fake_module}):
-            repo = FirestoreCaseRepository()
+        with mock.patch.dict(sys.modules, {"app.core.firebase": fake_module}), \
+                mock.patch.dict("os.environ", guard_env):
+            repo = FirestoreCaseRepository(clock=lambda: T0)
             fake_module.get_firestore_client.assert_not_called()
             repo.create_case(make_record(), OWNER)
             view = repo.get_case_for_owner(CASE_ID, OWNER)

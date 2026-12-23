@@ -137,4 +137,4 @@ class FakeClient:
 
 
 def make_repository(client):
-    return FirestoreCaseRepository(client_factory=lambda: client)
+    return FirestoreCaseRepository.for_tests(client_factory=lambda: client)

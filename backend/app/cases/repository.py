@@ -22,6 +22,7 @@ Nothing here implies that any human review, referral or notification exists.
 
 import hmac
 import logging
+from datetime import datetime, timezone
 import re
 from enum import Enum
 from typing import Any, Callable, Optional
@@ -36,6 +37,8 @@ from app.cases.security import (
     owner_view,
 )
 from app.cases.status import CaseStatus
+from app.cases.retention import _is_aware, is_expired
+from app.core.project_guard import verify_development_project
 
 logger = logging.getLogger(__name__)
 
@@ -111,8 +114,37 @@ def _raw_owner_matches(data: Any, uid: str) -> bool:
 class FirestoreCaseRepository:
     """Owner-scoped case storage on top of the existing Firestore client."""
 
-    def __init__(self, client_factory: Optional[Callable[[], Any]] = None) -> None:
+    def __init__(
+        self,
+        client_factory: Optional[Callable[[], Any]] = None,
+        project_guard: Optional[Callable[[Any], None]] = None,
+        clock: Optional[Callable[[], datetime]] = None,
+    ) -> None:
         self._client_factory = client_factory
+        # EVERY construction path is project-guarded. project_guard=None means
+        # "use the real guard", never "no guard". The only way to skip the
+        # guard is the explicit, test-only for_tests() constructor below.
+        self._project_guard = (
+            project_guard if project_guard is not None else verify_development_project
+        )
+        self._clock = clock if clock is not None else (lambda: datetime.now(timezone.utc))
+
+    @classmethod
+    def for_tests(
+        cls,
+        client_factory: Callable[[], Any],
+        clock: Optional[Callable[[], datetime]] = None,
+    ) -> "FirestoreCaseRepository":
+        """TEST-ONLY. Builds a repository with NO project guard.
+
+        Production code must never call this. A test scans the production
+        sources and fails if it does.
+        """
+
+        def no_project_guard(_client: Any) -> None:
+            return None
+
+        return cls(client_factory=client_factory, project_guard=no_project_guard, clock=clock)
 
     # -- internals ---------------------------------------------------------
 
@@ -125,7 +157,29 @@ class FirestoreCaseRepository:
         return get_firestore_client()
 
     def _collection(self) -> Any:
-        return self._client().collection(COLLECTION_NAME)
+        client = self._client()
+        self._project_guard(client)  # checked on EVERY operation, never cached
+        return client.collection(COLLECTION_NAME)
+
+    def _is_expired(self, record: CaseRecord) -> bool:
+        retention = record.retention
+        expires_at = retention.expires_at
+        policy_version = retention.policy_version
+        # Missing, unapproved or malformed retention must never make a case
+        # live forever. Hide it from owner reads; cleanup still will not
+        # delete it unless an approved, valid expiry is explicitly present.
+        if (retention.policy_approved is not True
+                or not isinstance(policy_version, str)
+                or not policy_version.strip()
+                or not _is_aware(expires_at)):
+            return True
+        try:
+            now = self._clock()
+            if not _is_aware(now):
+                return True
+            return is_expired(expires_at, now)
+        except Exception:  # noqa: BLE001 - a bad clock hides the case (fail closed)
+            return True
 
     @staticmethod
     def _storage_error(operation: str, exc: Exception) -> CaseRepositoryError:
@@ -188,6 +242,8 @@ class FirestoreCaseRepository:
             if not _raw_owner_matches(data, authenticated_uid):
                 raise CaseNotFoundError() from None
             raise
+        if self._is_expired(record):
+            raise CaseNotFoundError()
         return owner_view(record, authenticated_uid)
 
     def list_cases_for_owner(
@@ -227,6 +283,8 @@ class FirestoreCaseRepository:
                 continue
             if not is_owner(record, authenticated_uid):
                 skipped += 1
+                continue
+            if self._is_expired(record):
                 continue
             records.append(record)
         if skipped:

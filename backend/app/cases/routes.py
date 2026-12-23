@@ -94,7 +94,7 @@ def get_case_repository() -> FirestoreCaseRepository:
         if _repository is not None and _repository_project != project:
             raise RuntimeError("Cached case repository project mismatch.")
         if _repository is None:
-            _repository = FirestoreCaseRepository(client_factory=lambda: client)
+            _repository = FirestoreCaseRepository()
             _repository_project = project
         return _repository
     except Exception:
