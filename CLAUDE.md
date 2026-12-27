@@ -70,7 +70,7 @@ STATUS: PLANNED
 - Human review
 - Referral routing
 - Emergency guidance
-- Escalation workflow
+- Escalation workflow and monitoring 
 
 Do not claim a complete human escalation system exists.
 
