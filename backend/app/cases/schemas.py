@@ -1,8 +1,8 @@
 """Case data models for M-CPA Phase 3A (Pydantic v2).
 
 Pure data definitions only: no Firestore, no Firebase Auth, no API routes,
-no I/O. Nothing here implies that a human reviewer exists or that any
-notification or review has happened.
+no I/O. Review and notification workflows are implemented separately;
+these schemas do not trigger them.
 
 Layers:
   CaseCreateRequest - the ONLY thing a client may send when creating a case.
@@ -114,8 +114,9 @@ class CaseCreateRequest(_CaseModel):
     """Everything a client may send when creating a case.
 
     Case ID, owner UID, status, emergency flag and timestamps are
-    server-managed and are rejected here as unknown fields. `trigger` is a
-    client hint only; the server must re-check emergencies itself.
+    server-managed and are rejected here as unknown fields. The client must
+    echo the exact consent-copy version returned by the server. trigger is
+    a client hint only; the server must re-check emergencies itself.
     """
 
     model_config = ConfigDict(str_strip_whitespace=True)
@@ -124,6 +125,7 @@ class CaseCreateRequest(_CaseModel):
     language: CaseLanguage
     trigger: EscalationTrigger
     consent: StrictBool
+    consent_version: VersionLabel
 
     @field_validator("consent")
     @classmethod

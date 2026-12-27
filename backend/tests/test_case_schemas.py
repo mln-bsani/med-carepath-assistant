@@ -36,6 +36,7 @@ def valid_create(**overrides):
         "language": "en",
         "trigger": "user_requested",
         "consent": True,
+        "consent_version": "mcpa-consent-v1",
     }
     data.update(overrides)
     return data
@@ -79,7 +80,7 @@ class CaseCreateRequestTests(unittest.TestCase):
         self.assertEqual(req.question, "hello")
 
     def test_missing_required_fields_rejected(self):
-        for field in ("question", "language", "trigger", "consent"):
+        for field in ("question", "language", "trigger", "consent", "consent_version"):
             with self.subTest(missing=field):
                 data = valid_create()
                 del data[field]

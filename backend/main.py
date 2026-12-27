@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.ai.schemas import QuestionRequest, CPAResponse
 from app.ai.service import process_question
+from app.core.firebase import get_firebase_app
 
 
 @asynccontextmanager
@@ -20,6 +21,22 @@ async def lifespan(app: FastAPI):
     """
 
     app.state.vector_search_ready = False
+
+    selected_environment = os.getenv("MCPA_FIREBASE_ENVIRONMENT")
+    expected_projects = {
+        "development": "m-cpa-development",
+        "production": "med-carepath-assistant",
+    }
+    expected_project = expected_projects.get(selected_environment)
+
+    if expected_project is None:
+        raise RuntimeError("M-CPA Firebase environment is not configured.")
+
+    firebase_app = get_firebase_app()
+
+    if firebase_app.project_id != expected_project:
+        raise RuntimeError("M-CPA Firebase project validation failed.")
+
 
     try:
         from app.vector.init import initialize_vector_services
@@ -73,8 +90,12 @@ app.add_middleware(
 # Phase 3A: protected case routes (verified email required per route).
 # Public routes such as /api/v1/ai/query are unchanged and stay public.
 from app.cases.routes import router as cases_router  # noqa: E402
+from app.cases.review_routes import case_review_router, consent_router, reviewer_router
 
 app.include_router(cases_router)
+app.include_router(reviewer_router)
+app.include_router(case_review_router)
+app.include_router(consent_router)
 
 
 @app.get("/")

@@ -132,15 +132,16 @@ def _classify_failure(exc: Exception) -> str:
 
 
 def _firebase_admin_verifier(token: str) -> Any:
-    """Default verifier: existing Firebase Admin app + Admin Auth verification."""
+    """Default verifier: selected named Firebase Admin app + Admin Auth verification."""
     failed = False
+    app = None
     try:
-        # Lazy imports: reuse the existing initialisation, never create a
-        # second app, and keep Firebase out of isolated tests.
-        from app.core.firebase import get_firestore_client
+        # Lazy imports keep Firebase out of isolated tests. The app comes from the
+        # shared accessor, so Auth and Firestore always use the same selected app.
+        from app.core.firebase import get_firebase_app
         from firebase_admin import auth
 
-        get_firestore_client()
+        app = get_firebase_app()
     except Exception as exc:  # noqa: BLE001 - reported generically below
         logger.warning(
             "Firebase Admin unavailable for token verification (%s).",
@@ -149,7 +150,7 @@ def _firebase_admin_verifier(token: str) -> Any:
         failed = True
     if failed:
         raise AuthServiceUnavailableError()
-    return auth.verify_id_token(token, check_revoked=CHECK_REVOKED)
+    return auth.verify_id_token(token, app=app, check_revoked=CHECK_REVOKED)
 
 
 def _user_from_claims(claims: Any) -> AuthenticatedUser:

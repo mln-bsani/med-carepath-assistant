@@ -30,6 +30,7 @@ from app.cases.schemas import CaseCreateRequest, CaseResponse
 from app.cases.security import CaseNotFoundError
 from app.cases.service import (
     CaseConflictError,
+    CaseConsentVersionMismatchError,
     CaseService,
     CaseServiceConfig,
     CaseServiceUnavailableError,
@@ -135,6 +136,8 @@ def create_case(
         return service.create_case(body, user)
     except CaseConflictError:
         outcome = "conflict"
+    except CaseConsentVersionMismatchError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Consent notice changed. Review the current notice and try again.") from None
     except CaseServiceUnavailableError:
         outcome = "unavailable"
     if outcome == "conflict":

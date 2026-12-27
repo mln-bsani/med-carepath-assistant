@@ -17,7 +17,7 @@ T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 READY_CONFIG = CaseServiceConfig(
     storage_enabled=True,
-    consent_version="test-consent-v1",
+    consent_version="mcpa-consent-v1",
     retention_policy_version="test-retention-v1",
     consent_approved=True,
     retention_policy_approved=True,
@@ -55,6 +55,7 @@ def create_request(**overrides):
         "language": "en",
         "trigger": "user_requested",
         "consent": True,
+        "consent_version": "mcpa-consent-v1",
     }
     data.update(overrides)
     return CaseCreateRequest(**data)
@@ -78,38 +79,61 @@ class FakeSnapshot:
 
 
 class FakeDocument:
-    def __init__(self, client, doc_id):
+    def __init__(self, client, collection_name, doc_id):
         self._client = client
+        self._collection_name = collection_name
         self._id = doc_id
+
+    @property
+    def store(self):
+        return self._client.collection_store(self._collection_name)
 
     def create(self, data):
         self._client.touch()
-        if self._id in self._client.store:
+        if self._id in self.store:
             raise AlreadyExists("exists")
-        self._client.store[self._id] = copy.deepcopy(data)
+        self.store[self._id] = copy.deepcopy(data)
 
     def get(self):
         self._client.touch()
-        return FakeSnapshot(self._id, self._client.store.get(self._id))
+        return FakeSnapshot(self._id, self.store.get(self._id))
+
+
+class FakeBatch:
+    def __init__(self, client):
+        self._client = client
+        self._writes = []
+
+    def create(self, reference, data):
+        self._writes.append((reference, copy.deepcopy(data)))
+
+    def commit(self):
+        self._client.touch()
+        for reference, _ in self._writes:
+            if reference._id in reference.store:
+                raise AlreadyExists("exists")
+        for reference, data in self._writes:
+            reference.store[reference._id] = data
 
 
 class FakeQuery:
-    def __init__(self, client, filters=(), max_items=None):
+    def __init__(self, client, collection_name, filters=(), max_items=None):
         self._client = client
+        self._collection_name = collection_name
         self._filters = filters
         self._max = max_items
 
     def where(self, field, op, value):
-        return FakeQuery(self._client, self._filters + ((field, value),), self._max)
+        return FakeQuery(self._client, self._collection_name, self._filters + ((field, value),), self._max)
 
     def limit(self, count):
-        return FakeQuery(self._client, self._filters, count)
+        return FakeQuery(self._client, self._collection_name, self._filters, count)
 
     def stream(self):
         self._client.touch()
         rows = [
             FakeSnapshot(doc_id, data)
-            for doc_id, data in self._client.store.items()
+            for doc_id, data in self._client.collection_store(self._collection_name).items()
             if all(data.get(f) == v for f, v in self._filters)
         ]
         return iter(rows[: self._max] if self._max is not None else rows)
@@ -117,14 +141,18 @@ class FakeQuery:
 
 class FakeCollection(FakeQuery):
     def document(self, doc_id):
-        return FakeDocument(self._client, doc_id)
+        return FakeDocument(self._client, self._collection_name, doc_id)
 
 
 class FakeClient:
     def __init__(self, fail_with=None):
         self.store = {}
+        self.related = {}
         self.fail_with = fail_with
         self.calls = 0
+
+    def collection_store(self, name):
+        return self.store if name == "cases" else self.related.setdefault(name, {})
 
     def touch(self):
         self.calls += 1
@@ -133,7 +161,10 @@ class FakeClient:
 
     def collection(self, name):
         self.touch()
-        return FakeCollection(self)
+        return FakeCollection(self, name)
+
+    def batch(self):
+        return FakeBatch(self)
 
 
 def make_repository(client):

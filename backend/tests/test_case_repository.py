@@ -19,6 +19,7 @@ from unittest import mock
 
 import app.cases.repository as repository
 from app.cases.repository import (
+    AUDIT_COLLECTION_NAME,
     CaseAlreadyExistsError,
     CaseRecordInvalidError,
     CaseRepositoryError,
@@ -83,38 +84,61 @@ class FakeSnapshot:
 
 
 class FakeDocument:
-    def __init__(self, client, doc_id):
+    def __init__(self, client, collection_name, doc_id):
         self._client = client
+        self._collection_name = collection_name
         self._id = doc_id
+
+    @property
+    def store(self):
+        return self._client.collection_store(self._collection_name)
 
     def create(self, data):
         self._client.touch()
-        if self._id in self._client.store:
+        if self._id in self.store:
             raise AlreadyExists("already there")
-        self._client.store[self._id] = copy.deepcopy(data)
+        self.store[self._id] = copy.deepcopy(data)
 
     def get(self):
         self._client.touch()
-        return FakeSnapshot(self._id, self._client.store.get(self._id))
+        return FakeSnapshot(self._id, self.store.get(self._id))
+
+
+class FakeBatch:
+    def __init__(self, client):
+        self._client = client
+        self._writes = []
+
+    def create(self, reference, data):
+        self._writes.append((reference, copy.deepcopy(data)))
+
+    def commit(self):
+        self._client.touch()
+        for reference, _ in self._writes:
+            if reference._id in reference.store:
+                raise AlreadyExists("already there")
+        for reference, data in self._writes:
+            reference.store[reference._id] = data
 
 
 class FakeQuery:
-    def __init__(self, client, filters=(), max_items=None):
+    def __init__(self, client, collection_name, filters=(), max_items=None):
         self._client = client
+        self._collection_name = collection_name
         self._filters = filters
         self._max = max_items
 
     def where(self, field, op, value):
         assert op == "=="
-        return FakeQuery(self._client, self._filters + ((field, value),), self._max)
+        return FakeQuery(self._client, self._collection_name, self._filters + ((field, value),), self._max)
 
     def limit(self, count):
-        return FakeQuery(self._client, self._filters, count)
+        return FakeQuery(self._client, self._collection_name, self._filters, count)
 
     def stream(self):
         self._client.touch()
         rows = []
-        for doc_id, data in self._client.store.items():
+        for doc_id, data in self._client.collection_store(self._collection_name).items():
             matches = all(
                 isinstance(data, dict) and data.get(f) == v for f, v in self._filters
             )
@@ -127,15 +151,19 @@ class FakeQuery:
 
 class FakeCollection(FakeQuery):
     def document(self, doc_id):
-        return FakeDocument(self._client, doc_id)
+        return FakeDocument(self._client, self._collection_name, doc_id)
 
 
 class FakeClient:
     def __init__(self, fail_with=None, ignore_filters=False):
         self.store = {}
+        self.related = {}
         self.fail_with = fail_with
         self.ignore_filters = ignore_filters
         self.collection_names = []
+
+    def collection_store(self, name):
+        return self.store if name == "cases" else self.related.setdefault(name, {})
 
     def touch(self):
         if self.fail_with is not None:
@@ -144,7 +172,10 @@ class FakeClient:
     def collection(self, name):
         self.collection_names.append(name)
         self.touch()
-        return FakeCollection(self)
+        return FakeCollection(self, name)
+
+    def batch(self):
+        return FakeBatch(self)
 
 
 def make_repo(client):
@@ -183,7 +214,21 @@ class CreateTests(SafeErrorMixin, unittest.TestCase):
         self.assertEqual(view["case_id"], CASE_ID)
         self.assertEqual(view["status"], "submitted")
         self.assertEqual(list(client.store), [CASE_ID])
-        self.assertEqual(set(client.collection_names), {"cases"})
+        self.assertEqual(set(client.collection_names), {"cases", AUDIT_COLLECTION_NAME})
+
+    def test_submission_audit_is_written_with_case_in_one_batch(self):
+        client = FakeClient()
+        make_repo(client).create_case(make_record(), OWNER)
+        event = client.related[AUDIT_COLLECTION_NAME][f"{CASE_ID}_submitted"]
+        self.assertEqual(event["case_id"], CASE_ID)
+        self.assertEqual(event["actor_uid"], OWNER)
+        self.assertEqual(event["actor_role"], "owner")
+        self.assertEqual(event["action"], "case_submitted")
+        self.assertIsNone(event["from_status"])
+        self.assertEqual(event["to_status"], "submitted")
+        self.assertEqual(event["consent_version"], CONSENT_VERSION)
+        self.assertEqual(event["retention_policy_version"], "test-retention-v1")
+        self.assertEqual(event["expires_at"], T0 + timedelta(days=30))
 
     def test_response_never_contains_private_data(self):
         view = make_repo(FakeClient()).create_case(make_record(), OWNER)

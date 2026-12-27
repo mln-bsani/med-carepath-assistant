@@ -58,7 +58,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("batches=1", out)
         self.assertIn("stop=dry_run_preview_only", out)
         self.assertIn("more_may_remain=yes", out)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)  # case batch + unified related-record pass
         self.assertEqual(len(c.store), 3)
 
     def test_delete_without_confirmation_is_refused_before_any_client_use(self):
@@ -90,7 +90,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("deleted=5", out)
         self.assertIn("more_may_remain=no", out)
         self.assertIn("stop=complete", out)
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)  # three case batches + unified related-record pass
         self.assertEqual(set(c.store), {"f"})
 
     def test_batch_cap_then_continue_with_a_second_run(self):
@@ -117,7 +117,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("stop=no_progress", out)
         self.assertIn("deleted=0", out)
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)  # stalled case batch + unified related-record pass
         self.assertEqual(set(c.store), {"u1", "u2", "e"})
 
     def test_project_mismatch_deletes_nothing_and_leaks_nothing(self):

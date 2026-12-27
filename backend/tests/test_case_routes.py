@@ -49,7 +49,7 @@ def fake_current_user(authorization: Optional[str] = Header(default=None)):
 
 
 def payload(**overrides):
-    data = {"question": QUESTION, "language": "en", "trigger": "user_requested", "consent": True}
+    data = {"question": QUESTION, "language": "en", "trigger": "user_requested", "consent": True, "consent_version": "mcpa-consent-v1"}
     data.update(overrides)
     return data
 
@@ -180,8 +180,17 @@ class CreateAndReadTests(RouteTestBase):
         self.assertEqual(set(body), set(OWNER_VISIBLE_FIELDS))
         self.assertEqual(body["status"], "submitted")
         text = json.dumps(body)
-        for private in (USER_A.uid, QUESTION, "test-consent-v1"):
+        for private in (USER_A.uid, QUESTION, "mcpa-consent-v1"):
             self.assertNotIn(private, text)
+
+    def test_stale_consent_version_is_rejected(self):
+        response = self.create(consent_version="old-consent-version")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Consent notice changed. Review the current notice and try again."},
+        )
+        self.assertEqual(self.store.store, {})
 
     def test_owner_comes_from_token_and_server_fields_are_server_made(self):
         case_id = self.create().json()["case_id"]

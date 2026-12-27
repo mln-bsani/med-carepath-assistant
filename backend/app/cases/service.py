@@ -15,11 +15,11 @@ Rules:
     Approval flags are administrative attestations, not legal/clinical review.
   * Errors have fixed messages and no chain. Logs hold the exception class
     name only, never UIDs, question text or Firestore messages.
-  * Reviewer access does not exist. Nothing here implies human review,
-    referral or notification.
+  * Reviewer authorization and review workflows live in separate Phase 3B
+    modules. This service itself does not send referrals or notifications.
 
-The client's consent=true is only a claim. Genuine consent also needs the
-approved wording shown to the user (frontend, not built yet).
+The client must send the exact approved consent-copy version shown by the
+server. Stale or unmatched versions are rejected before repository access.
 """
 
 import logging
@@ -50,6 +50,7 @@ ENV_RETENTION_VERSION = "MCPA_APPROVED_RETENTION_POLICY_VERSION"
 ENV_CONSENT_APPROVED = "MCPA_CASE_CONSENT_APPROVED"
 ENV_RETENTION_APPROVED = "MCPA_CASE_RETENTION_APPROVED"
 ENV_RETENTION_DAYS = "MCPA_CASE_RETENTION_DAYS"
+CONSENT_COPY_VERSION = "mcpa-consent-v1"
 
 
 class CaseServiceUnavailableError(Exception):
@@ -62,6 +63,11 @@ class CaseServiceUnavailableError(Exception):
 class CaseConflictError(Exception):
     def __init__(self) -> None:
         super().__init__("Case already exists.")
+
+
+class CaseConsentVersionMismatchError(Exception):
+    def __init__(self) -> None:
+        super().__init__("Consent notice changed. Review the current notice and try again.")
 
 
 def _valid_version(value: Any) -> bool:
@@ -200,6 +206,9 @@ class CaseService:
         config = self._config()
         if not config.can_create:
             raise CaseServiceUnavailableError()
+        if (request.consent_version != config.consent_version
+                or request.consent_version != CONSENT_COPY_VERSION):
+            raise CaseConsentVersionMismatchError()
 
         record = None
         failed = False

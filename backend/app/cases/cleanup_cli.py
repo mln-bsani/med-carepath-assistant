@@ -16,6 +16,10 @@ Continuing when more than one batch exists:
     one run. Re-running is safe: deleted records are gone and nothing
     unexpired or ineligible is ever touched.
 
+The same command also previews/deletes expired reviewer assignments, decisions,
+audit events, consent withdrawals and patient follow-up records. These related
+records use the case expiry and share the same dry-run/confirmation/batch limits.
+
 Stop reasons:
     complete              the last batch was not full; nothing more to do
     batch_cap             --max-batches reached; run again to continue
@@ -37,12 +41,13 @@ import sys
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional, Sequence
 
+from app.cases.review_retention import purge_expired
 from app.cases.cleanup import (
     DEFAULT_BATCH_LIMIT,
     CleanupError,
     cleanup_expired_cases,
 )
-from app.core.project_guard import ProjectIsolationError
+from app.core.project_guard import ProjectIsolationError, verify_development_project
 
 CONFIRM_ENV = "MCPA_CLEANUP_DELETE_CONFIRM"
 CONFIRM_VALUE = "delete-expired-cases"
@@ -119,11 +124,29 @@ def main(
         )
         return 1
 
+    # One guarded operator command covers cases and every Phase 3B related collection.
+    try:
+        related_client = factory()
+        verify_development_project(related_client, env)
+        related_counts = purge_expired(
+            related_client, run_now, apply=args.delete,
+            max_batches=args.max_batches if args.delete else 1,
+            batch_limit=args.batch_limit,
+        )
+        related_more = related_counts.pop("more_may_remain", False)
+        more = more or related_more
+        if related_more and stop == "complete":
+            stop = "batch_cap" if args.delete else "dry_run_preview_only"
+    except Exception as exc:  # noqa: BLE001 - never print project or document details
+        print(f"Related-record cleanup could not run ({type(exc).__name__}).")
+        return 1
+
     print(
         f"mode={'DELETE' if args.delete else 'DRY-RUN'} batches={batches} "
         f"scanned={totals['scanned']} deleted={totals['deleted']} "
         f"would_delete={totals['would_delete']} skipped={totals['skipped']} "
         f"failed={totals['failed']} more_may_remain={'yes' if more else 'no'} stop={stop}"
+        f" related_records={related_counts}"
     )
     if more and stop in ("batch_cap", "dry_run_preview_only"):
         print("More records may remain. Run the same command again to continue.")

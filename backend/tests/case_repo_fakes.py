@@ -51,44 +51,75 @@ class Snap:
 
 
 class Doc:
-    def __init__(self, client, doc_id):
-        self.c, self.id = client, doc_id
+    def __init__(self, client, collection_name, doc_id):
+        self.c, self.collection_name, self.id = client, collection_name, doc_id
+
+    @property
+    def store(self):
+        return self.c.collection_store(self.collection_name)
 
     def create(self, data):
-        self.c.store[self.id] = copy.deepcopy(data)
+        self.store[self.id] = copy.deepcopy(data)
 
     def get(self):
-        return Snap(self.id, self.c.store.get(self.id))
+        return Snap(self.id, self.store.get(self.id))
 
 
 class Coll:
-    def __init__(self, client, filters=(), max_items=None):
-        self.c, self.filters, self.max = client, filters, max_items
+    def __init__(self, client, collection_name, filters=(), max_items=None):
+        self.c = client
+        self.collection_name = collection_name
+        self.filters, self.max = filters, max_items
 
     def document(self, doc_id):
-        return Doc(self.c, doc_id)
+        return Doc(self.c, self.collection_name, doc_id)
 
     def where(self, field, op, value):
-        return Coll(self.c, self.filters + ((field, value),), self.max)
+        return Coll(self.c, self.collection_name, self.filters + ((field, value),), self.max)
 
     def limit(self, n):
-        return Coll(self.c, self.filters, n)
+        return Coll(self.c, self.collection_name, self.filters, n)
 
     def stream(self):
-        rows = [Snap(i, d) for i, d in self.c.store.items()
-                if all(d.get(f) == v for f, v in self.filters)]
-        return iter(rows[: self.max] if self.max is not None else rows)
+        rows = [
+            Snap(i, d) for i, d in self.c.collection_store(self.collection_name).items()
+            if all(d.get(f) == v for f, v in self.filters)
+        ]
+        return iter(rows[:self.max] if self.max is not None else rows)
 
+
+class FakeBatch:
+    def __init__(self, client):
+        self._client = client
+        self._writes = []
+
+    def create(self, reference, data):
+        self._writes.append((reference, copy.deepcopy(data)))
+
+    def commit(self):
+        store = self._client.store
+        for reference, _ in self._writes:
+            if reference.id in reference.store:
+                raise AlreadyExists("exists")
+        for reference, data in self._writes:
+            reference.store[reference.id] = data
 
 class Client:
     def __init__(self, project=DEV):
         self.project = project
         self.store = {}
+        self.related = {}
         self.collection_calls = 0
+
+    def collection_store(self, name):
+        return self.store if name == "cases" else self.related.setdefault(name, {})
 
     def collection(self, name):
         self.collection_calls += 1
-        return Coll(self)
+        return Coll(self, name)
 
     def put(self, record):
         self.store[record.case_id] = record_to_document(record)
+
+    def batch(self):
+        return FakeBatch(self)

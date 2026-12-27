@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { askCarePath, CPAResponse } from "@/lib/api";
+import Link from "next/link";
 
 type Language = "en" | "ha";
 
@@ -164,6 +165,9 @@ export default function Home() {
             </div>
           </a>
 <div className="mcp-header-actions">
+            <Link href="/cases" style={{ color: "#0D9488", fontWeight: 600 }}>
+              {isHausa ? "Duban mutum" : "Human review"}
+            </Link>
             <div className="mcp-service-status">
               <span className="mcp-status-dot" />
               {isHausa ? "Taimakon lafiya" : "Healthcare assistance"}

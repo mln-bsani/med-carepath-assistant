@@ -342,34 +342,60 @@ class PrivacyTests(unittest.TestCase):
 class DefaultVerifierWiringTests(unittest.TestCase):
     def build_modules(self):
         manager = mock.Mock()
+        manager.get_app.return_value = mock.sentinel.selected_app
         manager.verify.return_value = good_claims()
+        manager.legacy_client = mock.Mock()
         firebase_module = types.ModuleType("app.core.firebase")
-        firebase_module.get_firestore_client = manager.init
+        firebase_module.get_firebase_app = manager.get_app
+        firebase_module.get_firestore_client = manager.legacy_client
         admin_module = types.ModuleType("firebase_admin")
         admin_module.auth = types.SimpleNamespace(verify_id_token=manager.verify)
         modules = {"app.core.firebase": firebase_module, "firebase_admin": admin_module}
         return manager, modules
 
-    def test_reuses_existing_initialisation_then_verifies(self):
+    def test_reuses_selected_app_then_verifies_with_that_app(self):
         manager, modules = self.build_modules()
         with mock.patch.dict(sys.modules, modules):
-            user = verify_bearer_token(HEADER)
+            user = verify_bearer_token("Bearer " + TOKEN)
         self.assertEqual(user.uid, UID)
         self.assertEqual(
             manager.mock_calls,
-            [mock.call.init(), mock.call.verify(TOKEN, check_revoked=False)],
+            [
+                mock.call.get_app(),
+                mock.call.verify(TOKEN, app=mock.sentinel.selected_app, check_revoked=False),
+            ],
         )
+
+    def test_auth_receives_the_exact_app_from_the_shared_accessor(self):
+        manager, modules = self.build_modules()
+        with mock.patch.dict(sys.modules, modules):
+            verify_bearer_token("Bearer " + TOKEN)
+        self.assertIs(manager.verify.call_args.kwargs["app"], mock.sentinel.selected_app)
+
+    def test_verifier_does_not_build_a_firestore_client(self):
+        manager, modules = self.build_modules()
+        with mock.patch.dict(sys.modules, modules):
+            verify_bearer_token("Bearer " + TOKEN)
+        manager.legacy_client.assert_not_called()
 
     def test_check_revoked_default_is_documented_false(self):
         self.assertIs(tokens.CHECK_REVOKED, False)
 
+    def test_check_revoked_setting_is_passed_through(self):
+        manager, modules = self.build_modules()
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(tokens, "CHECK_REVOKED", True):
+            verify_bearer_token("Bearer " + TOKEN)
+        manager.verify.assert_called_once_with(
+            TOKEN, app=mock.sentinel.selected_app, check_revoked=True
+        )
+
     def test_initialisation_failure_is_unavailable_and_safe(self):
         manager, modules = self.build_modules()
-        manager.init.side_effect = RuntimeError(SECRET_DETAIL)
+        manager.get_app.side_effect = RuntimeError(SECRET_DETAIL)
         with mock.patch.dict(sys.modules, modules):
             with self.assertLogs(LOGGER, level="WARNING") as logs:
                 with self.assertRaises(AuthServiceUnavailableError) as ctx:
-                    verify_bearer_token(HEADER)
+                    verify_bearer_token("Bearer " + TOKEN)
         manager.verify.assert_not_called()
         self.assertNotIn(SECRET_DETAIL, str(ctx.exception) + "\n".join(logs.output))
         self.assertIsNone(ctx.exception.__context__)
@@ -380,18 +406,22 @@ class DefaultVerifierWiringTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, modules):
             with self.assertLogs(LOGGER, level="WARNING"):
                 with self.assertRaises(AuthServiceUnavailableError):
-                    verify_bearer_token(HEADER)
+                    verify_bearer_token("Bearer " + TOKEN)
 
     def test_sdk_token_errors_map_to_authentication_error(self):
-        for error in (ExpiredIdTokenError(SECRET_DETAIL), RevokedIdTokenError(SECRET_DETAIL),
-                      InvalidIdTokenError(SECRET_DETAIL), ValueError(SECRET_DETAIL)):
+        for error in (
+            ExpiredIdTokenError(SECRET_DETAIL),
+            RevokedIdTokenError(SECRET_DETAIL),
+            InvalidIdTokenError(SECRET_DETAIL),
+            ValueError(SECRET_DETAIL),
+        ):
             with self.subTest(error=type(error).__name__):
                 manager, modules = self.build_modules()
                 manager.verify.side_effect = error
                 with mock.patch.dict(sys.modules, modules):
                     with self.assertLogs(LOGGER, level="WARNING"):
                         with self.assertRaises(AuthenticationError):
-                            verify_bearer_token(HEADER)
+                            verify_bearer_token("Bearer " + TOKEN)
 
     def test_sdk_certificate_error_maps_to_unavailable(self):
         manager, modules = self.build_modules()
@@ -399,14 +429,14 @@ class DefaultVerifierWiringTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, modules):
             with self.assertLogs(LOGGER, level="WARNING"):
                 with self.assertRaises(AuthServiceUnavailableError):
-                    verify_bearer_token(HEADER)
+                    verify_bearer_token("Bearer " + TOKEN)
 
     def test_default_verifier_not_used_when_header_is_bad(self):
         manager, modules = self.build_modules()
         with mock.patch.dict(sys.modules, modules):
             with self.assertRaises(AuthenticationError):
                 verify_bearer_token("Basic abc")
-        manager.init.assert_not_called()
+        manager.get_app.assert_not_called()
         manager.verify.assert_not_called()
 
 

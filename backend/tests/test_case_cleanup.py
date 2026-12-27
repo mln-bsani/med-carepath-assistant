@@ -40,46 +40,51 @@ def path_value(data, path):
 
 
 class Ref:
-    def __init__(self, client, doc_id):
-        self.client, self.id = client, doc_id
+    def __init__(self, client, collection_name, doc_id):
+        self.client, self.collection_name, self.id = client, collection_name, doc_id
+
+    @property
+    def store(self):
+        return self.client.collection_store(self.collection_name)
 
     def delete(self):
         if self.id in self.client.delete_fail:
             raise RuntimeError(SECRET)
-        self.client.store.pop(self.id, None)
+        self.store.pop(self.id, None)
 
 
 class Snap:
-    def __init__(self, client, doc_id, data):
-        self.id, self._data, self.reference = doc_id, data, Ref(client, doc_id)
+    def __init__(self, client, collection_name, doc_id, data):
+        self.id, self._data = doc_id, data
+        self.reference = Ref(client, collection_name, doc_id)
 
     def to_dict(self):
         return copy.deepcopy(self._data)
 
 
 class Query:
-    def __init__(self, client, flt=None, max_items=None):
-        self.client, self.flt, self.max = client, flt, max_items
+    def __init__(self, client, collection_name, flt=None, max_items=None):
+        self.client, self.collection_name, self.flt, self.max = client, collection_name, flt, max_items
 
     def where(self, field, op, value):
         assert op == "<="
-        return Query(self.client, (field, value), self.max)
+        return Query(self.client, self.collection_name, (field, value), self.max)
 
     def limit(self, n):
-        return Query(self.client, self.flt, n)
+        return Query(self.client, self.collection_name, self.flt, n)
 
     def stream(self):
         if self.client.query_fail:
             raise RuntimeError(SECRET)
         rows = []
-        for doc_id, data in list(self.client.store.items()):
+        for doc_id, data in list(self.client.collection_store(self.collection_name).items()):
             if self.client.ignore_filter:
                 ok = True
             else:
                 value = path_value(data, self.flt[0])
                 ok = value is not None and value <= self.flt[1]
             if ok:
-                rows.append(Snap(self.client, doc_id, data))
+                rows.append(Snap(self.client, self.collection_name, doc_id, data))
         return iter(rows[: self.max] if self.max is not None else rows)
 
 
@@ -87,15 +92,18 @@ class Client:
     def __init__(self, project="dev-project-test"):
         self.project = project
         self.store = {}
+        self.related = {}
         self.delete_fail = set()
         self.query_fail = False
         self.ignore_filter = False
         self.collection_calls = 0
 
+    def collection_store(self, name):
+        return self.store if name == "cases" else self.related.setdefault(name, {})
+
     def collection(self, name):
-        assert name == "cases"
         self.collection_calls += 1
-        return Query(self)
+        return Query(self, name)
 
 
 def run(client, **kw):

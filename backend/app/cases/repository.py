@@ -15,7 +15,7 @@ Rules enforced here:
   * Storage failures surface as fixed-message errors. Logs contain only the
     operation name and exception class, never UIDs, case text or Firestore
     messages.
-  * Reviewer access is NOT implemented. A reviewer UID is a non-owner.
+  * Reviewer authorization is implemented in separate Phase 3B services; this repository remains owner-scoped.
 
 Nothing here implies that any human review, referral or notification exists.
 """
@@ -43,6 +43,7 @@ from app.core.project_guard import verify_development_project
 logger = logging.getLogger(__name__)
 
 COLLECTION_NAME = "cases"
+AUDIT_COLLECTION_NAME = "case_audit_events"
 DEFAULT_LIST_LIMIT = 20
 MAX_LIST_LIMIT = 50
 
@@ -206,7 +207,27 @@ class FirestoreCaseRepository:
 
         document = record_to_document(record)
         try:
-            self._collection().document(record.case_id).create(document)
+            client = self._client()
+            self._project_guard(client)
+            case_ref = client.collection(COLLECTION_NAME).document(record.case_id)
+            audit_ref = client.collection(AUDIT_COLLECTION_NAME).document(
+                f"{record.case_id}_submitted"
+            )
+            batch = client.batch()
+            batch.create(case_ref, document)
+            batch.create(audit_ref, {
+                "case_id": record.case_id,
+                "actor_uid": authenticated_uid,
+                "actor_role": "owner",
+                "action": "case_submitted",
+                "from_status": None,
+                "to_status": record.status.value,
+                "consent_version": record.consent.version,
+                "retention_policy_version": record.retention.policy_version,
+                "created_at": record.created_at,
+                "expires_at": record.retention.expires_at,
+            })
+            batch.commit()
         except Exception as exc:  # noqa: BLE001 - mapped to safe errors below
             # Matches google.api_core.exceptions.AlreadyExists by class name,
             # so this module needs no Google imports.

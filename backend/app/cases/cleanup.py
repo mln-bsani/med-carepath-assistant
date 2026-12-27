@@ -23,8 +23,9 @@ deleted by this tool; investigate them in the Firebase console.
 The query uses the positional where(field, op, value) form. Newer
 google-cloud-firestore releases may warn about it; it still works.
 
-Not handled: subcollections (for example a future audit trail) are NOT
-deleted with their parent document. Decide audit retention separately.
+Related Phase 3B top-level collections are handled by the unified operator
+CLI after eligible parent cases are deleted. Nested subcollections remain
+outside this cleanup workflow and require a separate retention policy.
 """
 
 import logging

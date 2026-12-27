@@ -186,7 +186,7 @@ class CreateTests(unittest.TestCase):
         service.create_case(create_request(), USER_A)
         record, _ = repo.created[0]
         self.assertIs(record.consent.given, True)
-        self.assertEqual(record.consent.version, "test-consent-v1")
+        self.assertEqual(record.consent.version, "mcpa-consent-v1")
         self.assertEqual(record.consent.recorded_at, T0)
         self.assertIs(record.retention.policy_approved, True)
         self.assertEqual(record.retention.policy_version, "test-retention-v1")
@@ -348,12 +348,12 @@ class EndToEndWithRealRepositoryTests(unittest.TestCase):
         view = service.create_case(create_request(), USER_A)
         self.assertEqual(set(view), set(OWNER_VISIBLE_FIELDS))
         text = json.dumps(view)
-        for private in (USER_A.uid, QUESTION, "test-consent-v1", "test-retention-v1"):
+        for private in (USER_A.uid, QUESTION, "mcpa-consent-v1", "test-retention-v1"):
             self.assertNotIn(private, text)
         (doc,) = client.store.values()
         self.assertEqual(doc["owner_uid"], USER_A.uid)
         self.assertEqual(doc["status"], "submitted")
-        self.assertEqual(doc["consent"]["version"], "test-consent-v1")
+        self.assertEqual(doc["consent"]["version"], "mcpa-consent-v1")
         self.assertIs(doc["retention"]["policy_approved"], True)
         self.assertEqual(doc["retention"]["expires_at"], T0 + __import__("datetime").timedelta(days=30))
         self.assertIsNotNone(doc["created_at"].utcoffset())
