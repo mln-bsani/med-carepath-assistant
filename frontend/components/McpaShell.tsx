@@ -11,9 +11,11 @@ import {
   signOut,
 } from "firebase/auth";
 import { mcpaAuth } from "@/lib/authedApi";
+import AppNav from "@/components/AppNav";
+import { type Lang, useLanguage } from "@/components/LanguageProvider";
 import "./mcpa-review.css";
 
-export type Lang = "en" | "ha";
+export type { Lang };
 
 export function EmergencyNotice({ lang }: { lang: Lang }) {
   return (
@@ -27,17 +29,22 @@ export function EmergencyNotice({ lang }: { lang: Lang }) {
 
 export default function McpaShell({
   title,
+  allowRegistration = true,
+  signInNote,
   children,
 }: {
   title: { en: string; ha: string };
+  allowRegistration?: boolean;
+  signInNote?: { en: string; ha: string };
   children: (lang: Lang) => ReactNode;
 }) {
-  const [lang, setLang] = useState<Lang>("en");
+  const { lang, setLang } = useLanguage();
+  const [menuOpen, setMenuOpen] = useState(false);
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [verified, setVerified] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<"" | "sent" | "failed">("");
   const t = (en: string, ha: string) => (lang === "ha" ? ha : en);
 
   useEffect(
@@ -49,18 +56,15 @@ export default function McpaShell({
     []
   );
 
-  async function attempt(action: () => Promise<unknown>, success = "") {
+  async function attempt(action: () => Promise<unknown>, success: "" | "sent" = "") {
     setNotice("");
     try {
       await action();
       setNotice(success);
     } catch {
-      setNotice(t("That did not work. Check your details and try again.",
-        "Bai yi aiki ba. Duba bayananka ka sake gwadawa."));
+      setNotice("failed");
     }
   }
-
-  const sent = t("Verification email sent.", "An aika imel na tabbatarwa.");
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -83,11 +87,21 @@ export default function McpaShell({
         </div>
       </header>
 
+      <div className={menuOpen ? "mcpa-topnav is-open" : "mcpa-topnav"}
+        onKeyDown={(e) => { if (e.key === "Escape") setMenuOpen(false); }}>
+        <button type="button" className="mcpa-nav-toggle" aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}>
+          {t("Menu", "Menu")}
+        </button>
+        <AppNav onNavigate={() => setMenuOpen(false)} />
+      </div>
+
       <div className="mr-body" lang={lang}>
         {user === undefined && <p>{t("Loading...", "Ana lodawa...")}</p>}
 
         {user === null && (
           <form className="mr-card" onSubmit={submit}>
+            {signInNote && <p>{signInNote[lang]}</p>}
             <label>
               {t("Email", "Imel")}
               <input type="email" autoComplete="email" required value={email}
@@ -99,19 +113,21 @@ export default function McpaShell({
                 value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
             <button type="submit">{t("Sign in", "Shiga")}</button>
-            <button type="button" onClick={() => attempt(async () => {
-              const created = await createUserWithEmailAndPassword(mcpaAuth(), email, password);
-              await sendEmailVerification(created.user);
-            }, sent)}>
-              {t("Create account", "Buɗe asusu")}
-            </button>
+            {allowRegistration && (
+              <button type="button" onClick={() => attempt(async () => {
+                const created = await createUserWithEmailAndPassword(mcpaAuth(), email, password);
+                await sendEmailVerification(created.user);
+              }, "sent")}>
+                {t("Create account", "Buɗe asusu")}
+              </button>
+            )}
           </form>
         )}
 
         {user && !verified && (
           <div className="mr-card">
             <p>{t("Verify your email to continue.", "Tabbatar da imel ɗinka don ci gaba.")}</p>
-            <button type="button" onClick={() => attempt(() => sendEmailVerification(user), sent)}>
+            <button type="button" onClick={() => attempt(() => sendEmailVerification(user), "sent")}>
               {t("Send verification email", "Aika imel na tabbatarwa")}
             </button>
             <button type="button" onClick={() => attempt(async () => {
@@ -124,7 +140,14 @@ export default function McpaShell({
           </div>
         )}
 
-        {notice && <p role="status">{notice}</p>}
+        {notice && (
+          <p role="status">
+            {notice === "sent"
+              ? t("Verification email sent.", "An aika imel na tabbatarwa.")
+              : t("That did not work. Check your details and try again.",
+                  "Bai yi aiki ba. Duba bayananka ka sake gwadawa.")}
+          </p>
+        )}
         {user && verified ? <div key={user.uid}>{children(lang)}</div>
           : <EmergencyNotice lang={lang} />}
       </div>

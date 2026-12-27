@@ -826,3 +826,69 @@ a {
     max-width: 100%;
   }
 }
+
+/* Shared navigation */
+.mcpa-disabled {
+  cursor: default;
+}
+
+.mcpa-nav-badge {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: 1px solid #D97706;
+  border-radius: 99px;
+  color: #12304A;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.mcpa-nav .mcp-side-link:focus-visible,
+.mr-shell .mcpa-nav-toggle:focus-visible {
+  outline: 3px solid #D97706;
+}
+
+.mcpa-topnav {
+  background: #FFFFFF;
+  padding: 8px 16px;
+}
+
+.mcpa-topnav .mcpa-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mcpa-topnav .mcp-side-link {
+  width: auto;
+  margin: 0;
+}
+
+.mr-shell .mcpa-nav-toggle {
+  display: none;
+}
+
+@media (max-width: 680px) {
+  .mcp-sidebar {
+    visibility: hidden;
+  }
+
+  .mcp-sidebar.is-open {
+    visibility: visible;
+  }
+
+  .mr-shell .mcpa-nav-toggle {
+    display: inline-block;
+  }
+
+  .mcpa-topnav .mcpa-nav {
+    display: none;
+  }
+
+  .mcpa-topnav.is-open .mcpa-nav {
+    display: block;
+  }
+
+  .mcpa-topnav .mcp-side-link {
+    width: 100%;
+  }
+}

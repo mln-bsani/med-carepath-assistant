@@ -3,8 +3,8 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { askCarePath, CPAResponse } from "@/lib/api";
 import Link from "next/link";
-
-type Language = "en" | "ha";
+import AppNav from "@/components/AppNav";
+import { useLanguage } from "@/components/LanguageProvider";
 
 type ChatMessage = {
   id: number;
@@ -29,7 +29,7 @@ const prompts = {
 };
 
 export default function Home() {
-  const [language, setLanguage] = useState<Language>("en");
+  const { lang: language, setLang: setLanguage } = useLanguage();
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
@@ -41,6 +41,15 @@ export default function Home() {
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [mobileMenuOpen]);
 
   async function handleSubmit(
     event?: FormEvent<HTMLFormElement>,
@@ -144,7 +153,11 @@ export default function Home() {
           <button
             type="button"
             className="mcp-menu-button"
-            aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+            aria-label={
+              mobileMenuOpen
+                ? isHausa ? "Rufe menu" : "Close menu"
+                : isHausa ? "Buɗe menu" : "Open menu"
+            }
             aria-expanded={mobileMenuOpen}
             aria-controls="mcp-mobile-sidebar"
             onClick={() => setMobileMenuOpen((open) => !open)}
@@ -153,7 +166,7 @@ export default function Home() {
             <span />
             <span />
           </button>
-          <a href="/" className="mcp-brand" aria-label="M-CPA home">
+          <Link href="/" className="mcp-brand" aria-label="M-CPA home" onClick={clearConversation}>
             <div className="mcp-brand-mark">
               <span>+</span>
             </div>
@@ -163,11 +176,8 @@ export default function Home() {
                 MED CAREPATH ASSISTANT
               </div>
             </div>
-          </a>
-<div className="mcp-header-actions">
-            <Link href="/cases" style={{ color: "#0D9488", fontWeight: 600 }}>
-              {isHausa ? "Duban mutum" : "Human review"}
-            </Link>
+          </Link>
+          <div className="mcp-header-actions">
             <div className="mcp-service-status">
               <span className="mcp-status-dot" />
               {isHausa ? "Taimakon lafiya" : "Healthcare assistance"}
@@ -211,37 +221,10 @@ export default function Home() {
               {isHausa ? "AYYUKAN CAREPATH" : "CAREPATH SERVICES"}
             </p>
 
-            <button
-              type="button"
-              className="mcp-side-link selected"
-              onClick={() => {
-                clearConversation();
-                setMobileMenuOpen(false);
-              }}
-            >
-              <span className="mcp-side-icon">✳️</span>
-              {isHausa ? "Tattaunawa da M-CPA" : "Ask M-CPA"}
-            </button>
-
-            <div className="mcp-side-link">
-              <span className="mcp-side-icon">⌬</span>
-              {isHausa ? "Ayyukan Laboratory" : "Laboratory Services"}
-            </div>
-
-            <div className="mcp-side-link">
-              <span className="mcp-side-icon">▣</span>
-              {isHausa ? "Bayanin Gwaje-gwaje" : "Test Information"}
-            </div>
-
-            <div className="mcp-side-link">
-              <span className="mcp-side-icon">⌖</span>
-              {isHausa ? "Neman Sashen Asibiti" : "Find a Hospital Unit"}
-            </div>
-
-            <div className="mcp-side-link">
-              <span className="mcp-side-icon">♡</span>
-              {isHausa ? "Jagorancin Asibiti" : "Hospital Navigation"}
-            </div>
+            <AppNav
+              onCurrent={clearConversation}
+              onNavigate={() => setMobileMenuOpen(false)}
+            />
           </div>
 
           <div className="mcp-sidebar-note">

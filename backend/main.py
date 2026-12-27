@@ -91,11 +91,14 @@ app.add_middleware(
 # Public routes such as /api/v1/ai/query are unchanged and stay public.
 from app.cases.routes import router as cases_router  # noqa: E402
 from app.cases.review_routes import case_review_router, consent_router, reviewer_router
+from app.auth.admin_routes import admin_router  # noqa: E402
 
 app.include_router(cases_router)
 app.include_router(reviewer_router)
 app.include_router(case_review_router)
 app.include_router(consent_router)
+# Stage 3A: admin routes only. Public routes are unaffected.
+app.include_router(admin_router)
 
 
 @app.get("/")

@@ -1,0 +1,12 @@
+.rv-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.rv-list > li { margin-bottom: 8px; }
+.mr-shell button.rv-item { display: block; width: 100%; margin: 0; padding: 10px 12px;
+  text-align: left; background: #FFFFFF; color: #12304A; border: 1px solid #12304A; }
+.mr-shell button.rv-item[aria-current="true"] { background: #EAF4F5; border: 2px solid #0D9488; }
+.rv-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 0.85rem; }
+.rv-entry { border-left: 3px solid #0D9488; padding-left: 12px; margin: 12px 0; }
+.rv-entry p { margin: 2px 0; }
+.rv-meta { font-size: 0.8rem; }
+.mr-grid > * { min-width: 0; }
+.mr-grid, .mr-card { overflow-wrap: anywhere; }
+.rv-check input { margin-right: 6px; }
