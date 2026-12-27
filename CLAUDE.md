@@ -4,7 +4,7 @@
 
 Claude is the code-writing assistant for Med CarePath Assistant.
 Its role is to write, explain, debug and improve code when requested.
-The project owner makes all final decisions.
+The project owner makes all final decisions about next action.
 Do not make unapproved changes or claim unimplemented features exist.
 
 ## 2. PROJECT IDENTITY
