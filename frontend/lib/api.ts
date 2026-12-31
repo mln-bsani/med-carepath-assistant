@@ -20,7 +20,9 @@ export interface CPAResponse {
 }
 
 const API_BASE_URL =
-  process.env.NEXT_PUBLIC_MCPA_API_URL || "http://127.0.0.1:8000";
+  process.env.NODE_ENV === "development"
+    ? "/backend"
+    : (process.env.NEXT_PUBLIC_MCPA_API_URL || "http://127.0.0.1:8000");
 
 export async function askCarePath(
   question: string
